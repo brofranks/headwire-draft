@@ -3,10 +3,12 @@ set -euo pipefail
 sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
 export PATH="$ANDROID_HOME/platform-tools:$PATH"
 "$sdk/sdkmanager" 'system-images;android-35;google_apis;x86_64' platform-tools emulator
+export ANDROID_AVD_HOME="$RUNNER_TEMP/hw040-avd"
+mkdir -p "$ANDROID_AVD_HOME"
 echo no | "$sdk/avdmanager" create avd -n hw040 -k 'system-images;android-35;google_apis;x86_64'
 sudo chmod a+rw /dev/kvm
 "$ANDROID_HOME/emulator/emulator" -avd hw040 -no-audio -no-window -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
-trap 'adb emu kill >/dev/null 2>&1 || :' EXIT
+trap 'tail -25 "$RUNNER_TEMP/emulator.log"; adb emu kill >/dev/null 2>&1 || :' EXIT
 timeout 180 adb wait-for-device
 timeout 180 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2; done'
 "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android26-clang" -Iandroid rehearsal/android.c -Landroid/x86_64 -lheadwire -o probe

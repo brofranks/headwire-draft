@@ -1,4 +1,4 @@
-name: 0.4.0 Android and Windows host contracts
+name: 0.4.0 Android runtime preparation
 'on':
   push:
     branches:
