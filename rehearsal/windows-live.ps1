@@ -5,11 +5,10 @@ $dir = Join-Path $env:RUNNER_TEMP "headwire_v0.4.0-rc.1_windows_$env:HW_ARCH"
 $bin = "$dir/headwire.exe"
 $conf = Join-Path $env:ProgramData 'Headwire/main.conf'
 function Stop-Node($node) {
-    [ConsoleNode]::Interrupt($node.Id)
-    try {
-        if (-not $node.WaitForExit(15000)) { throw 'Ctrl+C timed out' }
-        if ($node.ExitCode -ne 0) { throw "graceful exit code $($node.ExitCode)" }
-    } finally { [ConsoleNode]::Detach() }
+    & pwsh -NoProfile -File "$PSScriptRoot/interrupt.ps1" -NodeId $node.Id
+    if ($LASTEXITCODE -ne 0) { throw 'Ctrl+C helper failed' }
+    if (-not $node.WaitForExit(15000)) { throw 'Ctrl+C timed out' }
+    if ($node.ExitCode -ne 0) { throw "graceful exit code $($node.ExitCode)" }
     if ([ConsoleNode]::PipeExists()) { throw 'pipe remained' }
     if (Get-NetAdapter -Name Headwire -ErrorAction SilentlyContinue) { throw 'adapter remained' }
 }

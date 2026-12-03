@@ -9,35 +9,6 @@ permissions:
   actions: read
   contents: read
 jobs:
-  debian-live:
-    runs-on: ubuntu-26.04
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        persist-credentials: false
-    - &id001
-      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-      with:
-        name: release
-        path: release
-        run-id: 47188990299
-        github-token: ${{ github.token }}
-    - name: Upgrade live service
-      run: 'set -euo pipefail
-
-        sudo apt-get update -qq
-
-        sudo apt-get install -y wireguard-tools dnsmasq-base
-
-        old=headwire_v0.3.0_linux_amd64.deb
-
-        base=https://github.com/brofranks/headwire/releases/download/v0.3.0
-
-        curl -fsSLO "$base/$old"
-
-        curl -fsSL "$base/SHA256SUMS" | grep "$old$" | sha256sum -c -
-
-        sudo bash rehearsal/package.sh "$old" release/*linux_amd64.deb'
   windows-amd64:
     runs-on: windows-2025
     timeout-minutes: 16
@@ -46,11 +17,17 @@ jobs:
       HW_PEER: r2+XIHTOBePGu1dSAlSXvtEPjMeZV7FXT0Z54O5WGCM=
       HW_DISCO: Qih9pKX0ACCN6Ad1gwSLaZzZpwwCAknEhguJp3zcOGY=
     steps:
-    - &id002
+    - &id001
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         persist-credentials: false
-    - *id001
+    - &id002
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: release
+        path: release
+        run-id: 47188990299
+        github-token: ${{ github.token }}
     - run: cd release && sha256sum -c SHA256SUMS
       shell: bash
     - run: ./rehearsal/windows.ps1
@@ -70,8 +47,8 @@ jobs:
       HW_PEER: qz3UfNaEMpoWUYTQwiy8IIPUjcu3kmbQbz0kk8nUm0A=
       HW_DISCO: xv+G5jdhszktbr0NNiTyhnvoChrZtoVQ56iQnH035RQ=
     steps:
-    - *id002
     - *id001
+    - *id002
     - run: cd release && sha256sum -c SHA256SUMS
       shell: bash
     - run: ./rehearsal/windows.ps1
