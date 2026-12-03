@@ -54,7 +54,13 @@ for platform in linux/amd64 linux/arm64 darwin/arm64 darwin/amd64 windows/amd64 
     [[ $GOOS != windows ]] || binary=headwire.exe
     go build -trimpath -ldflags="-s -w -X brof.dev/headwire/internal/cli.version=$version" -o "$package/$binary" ./cmd/headwire
     collect_notices ./cmd/headwire "$package"
-    cp LICENSE README.md contrib/headwire.conf.example "$package/"
+    cp LICENSE README.md "$package/"
+    if [[ $GOOS == windows ]]; then
+        cp contrib/WINDOWS.md "$package/"
+        cp contrib/headwire.windows.conf.example "$package/headwire.conf.example"
+    else
+        cp contrib/headwire.conf.example "$package/"
+    fi
     # The systemd unit and the native packages are Linux-only.
     if [[ $GOOS == linux ]]; then
         cp contrib/headwire.service "$package/"
