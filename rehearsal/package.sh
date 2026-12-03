@@ -13,6 +13,7 @@ case "$old" in
   *.deb) pkg_install() { apt-get install -y "$1"; }; pkg_remove() { apt-get purge -y headwire; };;
   *.rpm) pkg_install() { dnf install -y "$1"; }; pkg_remove() { dnf remove -y headwire; };;
 esac
+trap 'echo "failure at package rehearsal line $LINENO" >&2' ERR
 test ! -e /etc/headwire/main.conf
 cat /etc/resolv.conf > "$work/original"
 cleanup() {
@@ -41,7 +42,15 @@ ip -n "$ns" link add wg0 type wireguard
 wg genkey > "$work/peer"
 wg genkey > "$work/self"
 wg genpsk > "$work/psk"
-ip netns exec "$ns" wg set wg0 listen-port 51768 private-key "$work/peer" peer "$(wg pubkey < "$work/self")" preshared-key "$work/psk" allowed-ips 100.89.40.1/32,fd40::1/128
+ip netns exec "$ns" wg setconf wg0 /dev/stdin <<WG
+[Interface]
+PrivateKey = $(cat "$work/peer")
+ListenPort = 51768
+[Peer]
+PublicKey = $(wg pubkey < "$work/self")
+PresharedKey = $(cat "$work/psk")
+AllowedIPs = 100.89.40.1/32, fd40::1/128
+WG
 ip -n "$ns" addr add 100.89.40.2/32 dev wg0
 ip -n "$ns" -6 addr add fd40::2/128 dev wg0 nodad
 ip -n "$ns" link set wg0 up

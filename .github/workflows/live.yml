@@ -1,0 +1,85 @@
+name: 0.4.0 live artifact checks
+'on':
+  push:
+    branches:
+    - rehearsal-v0.4.0
+    paths:
+    - .github/workflows/live.yml
+permissions:
+  actions: read
+  contents: read
+jobs:
+  debian-live:
+    runs-on: ubuntu-26.04
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - &id001
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: release
+        path: release
+        run-id: 47188990299
+        github-token: ${{ github.token }}
+    - name: Upgrade live service
+      run: 'set -euo pipefail
+
+        sudo apt-get update -qq
+
+        sudo apt-get install -y wireguard-tools dnsmasq-base
+
+        old=headwire_v0.3.0_linux_amd64.deb
+
+        base=https://github.com/brofranks/headwire/releases/download/v0.3.0
+
+        curl -fsSLO "$base/$old"
+
+        curl -fsSL "$base/SHA256SUMS" | grep "$old$" | sha256sum -c -
+
+        sudo bash rehearsal/package.sh "$old" release/*linux_amd64.deb'
+  windows-amd64:
+    runs-on: windows-2025
+    timeout-minutes: 16
+    env:
+      HW_ARCH: amd64
+      HW_PEER: r2+XIHTOBePGu1dSAlSXvtEPjMeZV7FXT0Z54O5WGCM=
+      HW_DISCO: Qih9pKX0ACCN6Ad1gwSLaZzZpwwCAknEhguJp3zcOGY=
+    steps:
+    - &id002
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - *id001
+    - run: cd release && sha256sum -c SHA256SUMS
+      shell: bash
+    - run: ./rehearsal/windows.ps1
+      shell: pwsh
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: public-amd64
+        path: public.txt
+        retention-days: 1
+    - run: ./rehearsal/windows-live.ps1
+      shell: pwsh
+  windows-arm64:
+    runs-on: windows-11-arm
+    timeout-minutes: 16
+    env:
+      HW_ARCH: arm64
+      HW_PEER: qz3UfNaEMpoWUYTQwiy8IIPUjcu3kmbQbz0kk8nUm0A=
+      HW_DISCO: xv+G5jdhszktbr0NNiTyhnvoChrZtoVQ56iQnH035RQ=
+    steps:
+    - *id002
+    - *id001
+    - run: cd release && sha256sum -c SHA256SUMS
+      shell: bash
+    - run: ./rehearsal/windows.ps1
+      shell: pwsh
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: public-arm64
+        path: public.txt
+        retention-days: 1
+    - run: ./rehearsal/windows-live.ps1
+      shell: pwsh
