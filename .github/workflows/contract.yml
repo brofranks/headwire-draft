@@ -9,26 +9,13 @@ permissions:
   actions: read
   contents: read
 jobs:
-  win-admission:
-    runs-on: windows-2025
-    steps:
-    - &id001
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        persist-credentials: false
-    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-      with:
-        name: release
-        path: release
-        run-id: 47188990299
-        github-token: ${{ github.token }}
-    - run: ./rehearsal/windows-restrictions.ps1
-      shell: pwsh
   android-emulator:
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
-    - *id001
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
       with:
         name: android

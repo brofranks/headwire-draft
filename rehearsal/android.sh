@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+export PATH="$ANDROID_HOME/platform-tools:$PATH"
 "$sdk/sdkmanager" 'system-images;android-35;google_apis;x86_64' platform-tools emulator
 echo no | "$sdk/avdmanager" create avd -n hw040 -k 'system-images;android-35;google_apis;x86_64'
 sudo chmod a+rw /dev/kvm
