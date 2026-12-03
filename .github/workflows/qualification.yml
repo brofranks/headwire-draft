@@ -1,0 +1,344 @@
+name: Headwire 0.4.0 qualification
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+concurrency:
+  group: headwire-040-qualification
+  cancel-in-progress: false
+jobs:
+  build:
+    timeout-minutes: 75
+    runs-on: ubuntu-26.04
+    env: &id001
+      CGO_ENABLED: '0'
+    outputs:
+      version: ${{ steps.version.outputs.value }}
+    steps:
+    - &id002
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        fetch-depth: 0
+        ref: ddeec0813c71b042a6a2fec3bd82bd0883e154ff
+    - &id003
+      name: Validate release tag and source
+      if: github.ref_type == 'tag'
+      env:
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      run: "[[ \"$GITHUB_REF_NAME\" =~ ^v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$ ]]\ntest \"$(git cat-file -t\
+        \ \"refs/tags/$GITHUB_REF_NAME\")\" = tag\ngit cat-file tag \"$GITHUB_REF_NAME\" | grep '^-----BEGIN \\(SSH\\|PGP\\\
+        ) SIGNATURE-----$' > /dev/null\ntest \"$(git rev-parse \"refs/tags/$GITHUB_REF_NAME^{commit}\")\" = \"$(git rev-parse\
+        \ HEAD)\"\ngit merge-base --is-ancestor HEAD \"refs/remotes/origin/$DEFAULT_BRANCH\" ||\n  git merge-base --is-ancestor\
+        \ HEAD \\\n    \"refs/remotes/origin/release-branch/${BASH_REMATCH[1]}.${BASH_REMATCH[2]}\"\n"
+    - &id004
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version-file: go.mod
+        cache: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    - name: Select version
+      id: version
+      run: echo "value=v0.4.0-rc.1" >> "$GITHUB_OUTPUT"
+    - name: Package archives, DEBs, and RPMs
+      env:
+        RELEASE_VERSION: ${{ steps.version.outputs.value }}
+      run: scripts/release.sh "$RELEASE_VERSION"
+    - name: Verify archives and native binary
+      env:
+        RELEASE_VERSION: ${{ steps.version.outputs.value }}
+      run: "cd \"dist/$RELEASE_VERSION\"\nsha256sum -c SHA256SUMS\ntar -xzf \"headwire_${RELEASE_VERSION}_linux_amd64.tar.gz\"\
+        \ -C \"$RUNNER_TEMP\"\nbinary=\"$RUNNER_TEMP/headwire_${RELEASE_VERSION}_linux_amd64/headwire\"\ntest \"$(\"$binary\"\
+        \ version)\" = \"headwire $RELEASE_VERSION\"\n\"$binary\" --help\nfor arch in amd64 arm64; do\n  unzip -l \"headwire_${RELEASE_VERSION}_windows_$arch.zip\"\
+        \ | grep '/wintun\\.dll$' > /dev/null\ndone\n"
+    - name: Install and remove Debian package
+      env:
+        RELEASE_VERSION: ${{ steps.version.outputs.value }}
+      run: 'sudo apt-get install -y "./dist/$RELEASE_VERSION/headwire_${RELEASE_VERSION}_linux_amd64.deb"
+
+        test "$(/usr/bin/headwire version)" = "headwire $RELEASE_VERSION"
+
+        /usr/bin/headwire --help
+
+        cmp "$RUNNER_TEMP/headwire_${RELEASE_VERSION}_linux_amd64/headwire" /usr/bin/headwire
+
+        test -f /usr/share/doc/headwire/licenses/tailscale.com/LICENSE
+
+        test -f /usr/share/doc/headwire/headwire.conf.example
+
+        test "$(dpkg-deb -f "./dist/$RELEASE_VERSION/headwire_${RELEASE_VERSION}_linux_arm64.deb" Architecture)" = arm64
+
+        systemd-analyze verify /usr/lib/systemd/system/headwire.service
+
+        sudo apt-get purge -y headwire
+
+        test ! -e /usr/bin/headwire
+
+        test ! -e /usr/lib/systemd/system/headwire.service
+
+        '
+    - name: Install and remove RPM package on Fedora
+      env:
+        RELEASE_VERSION: ${{ steps.version.outputs.value }}
+      run: "docker run --rm -v \"$PWD/dist/$RELEASE_VERSION:/packages:ro\" -v \"$RUNNER_TEMP:/archive:ro\" \\\n  -e RELEASE_VERSION\
+        \ fedora:45 bash -euo pipefail -c '\n    dnf install -y diffutils\n    dnf install -y \"/packages/headwire_${RELEASE_VERSION}_linux_amd64.rpm\"\
+        \n    test \"$(headwire version)\" = \"headwire $RELEASE_VERSION\"\n    headwire --help\n    cmp \"/archive/headwire_${RELEASE_VERSION}_linux_amd64/headwire\"\
+        \ /usr/bin/headwire\n    test -f /usr/share/doc/headwire/licenses/tailscale.com/LICENSE\n    test -f /usr/share/doc/headwire/headwire.conf.example\n\
+        \    test \"$(rpm -qp --qf \"%{ARCH}\" \"/packages/headwire_${RELEASE_VERSION}_linux_arm64.rpm\")\" = aarch64\n  \
+        \  dnf remove -y headwire\n    test ! -e /usr/bin/headwire\n    test ! -e /usr/lib/systemd/system/headwire.service\n\
+        \  '\n"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: release
+        path: dist/${{ steps.version.outputs.value }}/
+        if-no-files-found: error
+        retention-days: 14
+  test-macos:
+    timeout-minutes: 30
+    runs-on: macos-26
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        ref: ddeec0813c71b042a6a2fec3bd82bd0883e154ff
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version-file: go.mod
+        cache: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    - name: Development checks
+      run: scripts/check.sh
+    - name: Upload coverage reports
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: coverage-macos
+        path: dist/coverage/
+        if-no-files-found: warn
+        retention-days: 14
+  test-windows:
+    timeout-minutes: 30
+    runs-on: windows-2025
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        ref: ddeec0813c71b042a6a2fec3bd82bd0883e154ff
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version-file: go.mod
+        cache: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    - name: Vet and test
+      run: '. scripts/goflags.sh
+
+        go vet ./...
+
+        go test -race -count=1 ./...
+
+        '
+  verify-macos:
+    timeout-minutes: 10
+    needs: build
+    runs-on: macos-26
+    env:
+      RELEASE_VERSION: ${{ needs.build.outputs.version }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: release
+        path: release
+    - name: Verify archives and native binary
+      run: 'cd release
+
+        shasum -a 256 -c SHA256SUMS
+
+        tar -xzf "headwire_${RELEASE_VERSION}_darwin_arm64.tar.gz" -C "$RUNNER_TEMP"
+
+        binary="$RUNNER_TEMP/headwire_${RELEASE_VERSION}_darwin_arm64/headwire"
+
+        test "$("$binary" version)" = "headwire $RELEASE_VERSION"
+
+        "$binary" --help
+
+        '
+  verify-windows:
+    timeout-minutes: 10
+    needs: build
+    runs-on: windows-2025
+    env:
+      RELEASE_VERSION: ${{ needs.build.outputs.version }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: release
+        path: release
+    - name: Check checksums
+      run: cd release && sha256sum -c SHA256SUMS
+    - name: Verify archive and run a node
+      shell: pwsh
+      run: "$PSNativeCommandUseErrorActionPreference = $false\n$name = \"headwire_${env:RELEASE_VERSION}_windows_amd64\"\n\
+        Expand-Archive \"release\\$name.zip\" -DestinationPath $env:RUNNER_TEMP\n$bin = \"$env:RUNNER_TEMP\\$name\\headwire.exe\"\
+        \nif ((& $bin version) -ne \"headwire $env:RELEASE_VERSION\") { throw 'wrong version' }\n& $bin --help\nif ($LASTEXITCODE\
+        \ -ne 0) { throw 'help failed' }\n$conf = \"$env:RUNNER_TEMP\\main.conf\"\n$example = Get-Content \"$env:RUNNER_TEMP\\\
+        $name\\headwire.conf.example\" -Raw\n$peer = & $bin genkey\n$example.Replace('<local private key>', (& $bin genkey)).\n\
+        \  Replace('<peer public key>', ($peer | & $bin pubkey)).\n  Replace('<peer discovery key>', ($peer | & $bin discokey))\
+        \ | Set-Content $conf\n& $bin check $conf\nif ($LASTEXITCODE -ne 0) { throw 'packaged example failed validation' }\n\
+        $log = \"$env:RUNNER_TEMP\\node.log\"\n$node = Start-Process -FilePath $bin -ArgumentList 'run', $conf -PassThru -NoNewWindow\
+        \ -RedirectStandardError $log\ntry {\n  $deadline = (Get-Date).AddSeconds(60)\n  while ((& $bin ip 2>$null) -ne '100.64.0.1')\
+        \ {\n    if ($node.HasExited -or (Get-Date) -gt $deadline) { throw 'the node did not answer' }\n    Start-Sleep -Seconds\
+        \ 1\n  }\n  & $bin show\n  if ($LASTEXITCODE -ne 0) { throw 'show failed' }\n  Get-NetAdapter -Name Headwire\n} finally\
+        \ {\n  Stop-Process -Id $node.Id -Force -ErrorAction SilentlyContinue\n  Get-Content $log\n}\n"
+  build-android:
+    timeout-minutes: 30
+    needs: build
+    runs-on: ubuntu-26.04
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        ref: ddeec0813c71b042a6a2fec3bd82bd0883e154ff
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version-file: go.mod
+        cache: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    - name: Build libheadwire.so
+      run: bridge/android/build.sh dist/android
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: android
+        path: dist/android/
+        if-no-files-found: error
+        retention-days: 14
+  linux-check:
+    timeout-minutes: 45
+    runs-on: ubuntu-26.04
+    env: *id001
+    outputs: {}
+    steps:
+    - *id002
+    - *id003
+    - *id004
+    - name: Development checks
+      run: scripts/check.sh
+    - name: Upload coverage reports
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: coverage-linux
+        path: dist/coverage/
+        if-no-files-found: warn
+        retention-days: 14
+  apple:
+    runs-on: macos-26
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: headwire-apple
+    steps:
+    - uses: actions/checkout@v7.0.1
+      with:
+        path: headwire-apple
+        persist-credentials: false
+        fetch-depth: 0
+        ref: fb760fc6dd7633e8df57a65f0eeae5a8faba46e9
+        repository: brofranks/headwire-draft
+    - name: Validate release tag and source
+      if: github.ref_type == 'tag'
+      env:
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      run: "[[ \"$GITHUB_REF_NAME\" =~ ^v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$ ]]\ntest \"$(git cat-file -t\
+        \ \"refs/tags/$GITHUB_REF_NAME\")\" = tag\ngit cat-file tag \"$GITHUB_REF_NAME\" | grep -q '^-----BEGIN \\(SSH\\|PGP\\\
+        ) SIGNATURE-----$'\ntest \"$(git rev-parse \"refs/tags/$GITHUB_REF_NAME^{commit}\")\" = \"$(git rev-parse HEAD)\"\n\
+        git merge-base --is-ancestor HEAD \"refs/remotes/origin/$DEFAULT_BRANCH\" ||\n  git merge-base --is-ancestor HEAD\
+        \ \\\n    \"refs/remotes/origin/release-branch/${BASH_REMATCH[1]}.${BASH_REMATCH[2]}\"\ntest \"$(sed -n 's/^MARKETING_VERSION\
+        \ *= *//p' Config/Common.xcconfig)\" = \"${GITHUB_REF_NAME#v}\"\n"
+    - name: Read engine pin
+      id: engine
+      run: 'echo "ref=$(cat Config/Headwire.ref)" >> "$GITHUB_OUTPUT"
+
+        test "$(cat Config/Headwire.ref)" = ddeec0813c71b042a6a2fec3bd82bd0883e154ff'
+    - uses: actions/checkout@v7.0.1
+      with:
+        repository: brofranks/headwire-draft
+        ref: ddeec0813c71b042a6a2fec3bd82bd0883e154ff
+        path: headwire
+        persist-credentials: false
+    - uses: actions/setup-go@v7.1.0
+      with:
+        go-version-file: headwire/go.mod
+        cache-dependency-path: 'headwire/go.sum
+
+          headwire-apple/tools/check/go.sum
+
+          '
+    - name: Create the profile directory the bridge tests load from
+      run: sudo install -d -o root -g wheel -m 755 /etc/headwire
+    - name: Apple development checks, macOS tests and bridge ABI checks
+      run: scripts/check.sh
+    - name: iOS device build (unsigned)
+      run: "xcodebuild -project Headwire.xcodeproj -scheme HeadwireiOS \\\n  -configuration Debug -destination generic/platform=iOS\
+        \ \\\n  -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO build\n"
+  rpm-sign:
+    runs-on: ubuntu-26.04
+    needs: build
+    steps:
+    - &id005
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: release
+        path: release
+    - name: Check checksums
+      working-directory: release
+      run: sha256sum -c SHA256SUMS
+    - name: Sign RPM packages and update checksums
+      working-directory: release
+      run: "sudo apt-get update\nsudo apt-get install -y rpm gnupg\numask 077\nGNUPGHOME=$(mktemp -d)\nexport GNUPGHOME\n\
+        # The private key's removal must not depend on the agent stopping.\ntrap 'gpgconf --kill gpg-agent || :; rm -rf \"\
+        $GNUPGHOME\"' EXIT\ngpg --batch --passphrase '' --quick-generate-key 'Headwire draft RC' rsa4096 sign 1d\nHEADWIRE_RPM_FINGERPRINT=$(gpg\
+        \ --with-colons --list-secret-keys | awk -F: '$1==\"fpr\"{print $10;exit}')\nfingerprint=$(gpg --batch --with-colons\
+        \ --list-secret-keys \"$HEADWIRE_RPM_FINGERPRINT\" |\n  awk -F: '$1 == \"fpr\" { print $10; exit }')\ntest \"$fingerprint\"\
+        \ = \"$HEADWIRE_RPM_FINGERPRINT\"\ntest \"$(gpg --batch --with-colons --list-secret-keys \"$fingerprint\" |\n  awk\
+        \ -F: '$1 == \"sec\" { print $3 \":\" $4; exit }')\" = 4096:1\n# The ! suffix selects the primary key, never a signing\
+        \ subkey.\nrpmsign --addsign \\\n  --define '_gpg_name '\"$fingerprint!\" \\\n  --define '_gpg_digest_algo sha256'\
+        \ \\\n  --define '__gpg /usr/bin/gpg' \\\n  --define '_gpg_sign_cmd_extra_args --batch --pinentry-mode loopback' \\\
+        \n  ./*.rpm\ngpg --batch --armor --export \"$fingerprint\" > \"$GNUPGHOME/public.asc\"\nrpm --dbpath \"$GNUPGHOME/rpmdb\"\
+        \ --import \"$GNUPGHOME/public.asc\"\n# The database trusts only the imported key. RPM 6 prints\n# \"signature\" where\
+        \ RPM 4 prints \"Signature\".\nfor package in ./*.rpm; do\n  rpm --dbpath \"$GNUPGHOME/rpmdb\" --checksig --verbose\
+        \ \"$package\" |\n    tee \"$GNUPGHOME/verification\"\n  grep -qi 'RSA/SHA256 signature.*: OK' \"$GNUPGHOME/verification\"\
+        \ndone\nsha256sum ./*.tar.gz ./*.zip ./*.deb ./*.rpm > SHA256SUMS\n\ncp \"$GNUPGHOME/public.asc\" draft-rpm.asc\n"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: signed-candidate
+        path: release/
+        retention-days: 3
+  debian-live:
+    runs-on: ubuntu-26.04
+    needs: build
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - *id005
+    - name: Upgrade live service
+      run: 'set -euo pipefail
+
+        sudo apt-get update -qq
+
+        sudo apt-get install -y wireguard-tools dnsmasq-base
+
+        old=headwire_v0.3.0_linux_amd64.deb
+
+        base=https://github.com/brofranks/headwire/releases/download/v0.3.0
+
+        curl -fsSLO "$base/$old"
+
+        curl -fsSL "$base/SHA256SUMS" | grep "$old$" | sha256sum -c -
+
+        sudo bash rehearsal/package.sh "$old" release/*linux_amd64.deb'
+'on':
+  push:
+    branches:
+    - rehearsal-v0.4.0
+    paths:
+    - .github/workflows/qualification.yml
