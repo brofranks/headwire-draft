@@ -264,7 +264,7 @@ jobs:
 
   release:
     timeout-minutes: 15
-    environment: release
+    environment: hw-package-release-039001
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [build, test-macos, test-windows, verify-macos, verify-windows, build-android]
     runs-on: ubuntu-26.04
@@ -286,7 +286,7 @@ jobs:
           HEADWIRE_RPM_PRIVATE_KEY: ${{ secrets.HEADWIRE_RPM_PRIVATE_KEY }}
           # The primary key of contrib/headwire-rpm.asc. A rotation replaces
           # both together.
-          HEADWIRE_RPM_FINGERPRINT: 3A61FFC599B5AF8E0F5F962B967F48BE8F84F267
+          HEADWIRE_RPM_FINGERPRINT: 32E45D011A7DF64A2940B1449255B9D864037689
         run: |
           sudo apt-get update
           sudo apt-get install -y rpm gnupg
