@@ -1,0 +1,8 @@
+package = "example-tool"
+display_name = "Example Tool"
+repository = "example-org/example-tool"
+workflow = ".github/workflows/publish.yml"
+site = "https://packages.example.com"
+installation_notice = "Configure the example tool after installation."
+minimum = [1, 4, 0]
+retain = 2

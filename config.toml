@@ -1,0 +1,8 @@
+package = "headwire"
+display_name = "Headwire staging rehearsal"
+repository = "brofranks/headwire-draft"
+workflow = ".github/workflows/release.yml"
+site = "https://brofranks.github.io/headwire-draft"
+installation_notice = "Updates to an active service restart it. Initial installation does not start or enable it."
+minimum = [0, 3, 9001]
+retain = 3
