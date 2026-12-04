@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"brof.dev/headwire/internal/discokey"
 	"brof.dev/headwire/internal/status"
 	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
 	"tailscale.com/wgengine"
 )
@@ -206,6 +208,26 @@ func TestRejectedStateKeepsIDs(t *testing.T) {
 	}
 }
 
+func TestEndpointsIgnoreStaleStatus(t *testing.T) {
+	var e Engine
+	now := time.Unix(1, 0)
+	current := netip.MustParseAddrPort("192.0.2.1:51820")
+	stale := netip.MustParseAddrPort("192.0.2.2:51820")
+
+	e.onStatus(&wgengine.Status{AsOf: now, LocalAddrs: []tailcfg.Endpoint{{Addr: current}}}, nil)
+	for _, asOf := range []time.Time{now.Add(-time.Second), now} {
+		e.onStatus(&wgengine.Status{AsOf: asOf, LocalAddrs: []tailcfg.Endpoint{{Addr: stale}}}, nil)
+		if got := e.endpoints(); !slices.Equal(got, []netip.AddrPort{current}) {
+			t.Errorf("after status at %v, endpoints = %v, want [%v]", asOf, got, current)
+		}
+	}
+
+	e.onStatus(&wgengine.Status{AsOf: now.Add(time.Second)}, nil)
+	if got := e.endpoints(); len(got) != 0 {
+		t.Errorf("after newer empty status, endpoints = %v, want none", got)
+	}
+}
+
 // TestEndpointsDuringReload checks that endpoint reads and updates do not wait
 // for a reload, which can block on endpoint name resolution.
 func TestEndpointsDuringReload(t *testing.T) {
@@ -219,7 +241,7 @@ func TestEndpointsDuringReload(t *testing.T) {
 		},
 		{
 			name: "update",
-			run:  func(e *Engine) { e.onStatus(&wgengine.Status{}, nil) },
+			run:  func(e *Engine) { e.onStatus(&wgengine.Status{AsOf: time.Unix(1, 0)}, nil) },
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

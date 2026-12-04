@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"brof.dev/headwire/internal/config"
 	"brof.dev/headwire/internal/discokey"
@@ -83,9 +84,10 @@ type Engine struct {
 	hostDNS dns.OSConfigurator // set when a kernel TUN has DNS
 	unwatch func()             // stops the link-change callback
 
-	mu    sync.Mutex       // serializes Reload and repick
-	epsMu sync.Mutex       // guards eps
-	eps   []netip.AddrPort // our endpoints as magicsock last reported them
+	mu      sync.Mutex       // serializes Reload and repick
+	epsMu   sync.Mutex       // guards eps and epsAsOf
+	eps     []netip.AddrPort // our endpoints as magicsock last reported them
+	epsAsOf time.Time
 }
 
 // state is one immutable view of the configuration. Reload swaps it whole
@@ -755,8 +757,8 @@ func (e *Engine) peerForIP(ip netip.Addr) (wgengine.PeerForIP, bool) {
 	return wgengine.PeerForIP{Node: n}, true
 }
 
-// onStatus records our UDP endpoints whenever magicsock reports them, for
-// the status endpoints field.
+// onStatus records our newest UDP endpoint snapshot for the status endpoints
+// field. Concurrent callbacks can arrive out of snapshot order.
 func (e *Engine) onStatus(st *wgengine.Status, err error) {
 	if err != nil {
 		return
@@ -767,6 +769,9 @@ func (e *Engine) onStatus(st *wgengine.Status, err error) {
 	}
 	slices.SortFunc(eps, netip.AddrPort.Compare)
 	e.epsMu.Lock()
-	e.eps = slices.Compact(eps)
+	if st.AsOf.After(e.epsAsOf) {
+		e.eps = slices.Compact(eps)
+		e.epsAsOf = st.AsOf
+	}
 	e.epsMu.Unlock()
 }

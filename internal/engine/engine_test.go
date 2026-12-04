@@ -350,7 +350,7 @@ func TestPingResults(t *testing.T) {
 		}
 	}
 	// An empty status records no endpoints.
-	e.onStatus(&wgengine.Status{}, nil)
+	e.onStatus(&wgengine.Status{AsOf: time.Unix(1, 0)}, nil)
 	if len(e.eps) != 0 {
 		t.Fatal("empty status recorded endpoints")
 	}
