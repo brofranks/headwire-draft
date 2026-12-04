@@ -139,6 +139,8 @@ jobs:
           cache: ${{ !startsWith(github.ref, 'refs/tags/') }}
       - name: Development checks
         run: scripts/check.sh
+      - name: Rehearsal build for macOS and iOS bridges
+        run: bridge/apple/build.sh "$RUNNER_TEMP/bridge-apple"
       - name: Upload coverage reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

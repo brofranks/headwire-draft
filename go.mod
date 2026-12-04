@@ -120,7 +120,7 @@ require (
 	mvdan.cc/sh/v3 v3.14.1 // indirect
 )
 
-replace tailscale.com => github.com/brofranks/tailscale v1.106.4-headwire.1
+replace tailscale.com => github.com/brofranks/tailscale-draft v0.0.0-20261204212234-39efdf15b929
 
 tool (
 	github.com/google/go-licenses/v2
