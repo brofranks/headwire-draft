@@ -1,0 +1,75 @@
+name: Verify release candidate Windows arm64 ZIP
+
+on:
+  push:
+    branches: [rehearsal/windows-arm64-exact-20261204]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-arm64-zip:
+    runs-on: windows-11-arm
+    timeout-minutes: 10
+    steps:
+      - name: Check, start and stop the exact tag rehearsal archive twice
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'Arm64') { throw 'runner is not Windows arm64' }
+          Set-Location $env:RUNNER_TEMP
+          $name = 'headwire_v0.3.9001_windows_arm64'
+          $url = 'https://github.com/brofranks/headwire-draft/releases/download/v0.3.9001/'
+          Invoke-WebRequest "$url$name.zip" -OutFile "$name.zip"
+          $expected = 'd64eaeacdcd5a2797fd1e81b304f269daceaea90114e57796cb57660ac619cb9'
+          if ((Get-FileHash "$name.zip").Hash -ne $expected) { throw 'archive checksum differs from tagged asset' }
+          Expand-Archive "$name.zip" -DestinationPath .
+          Write-Output "Verified archive SHA256 $expected"
+          $dir = Join-Path $env:RUNNER_TEMP $name
+          $bin = Join-Path $dir 'headwire.exe'
+          if (-not (Test-Path (Join-Path $dir 'wintun.dll'))) { throw 'missing Wintun DLL' }
+          if (Test-Path (Join-Path $dir 'WINDOWS.md')) { throw 'unexpected superseded ZIP layout' }
+          if ((& $bin version) -ne 'headwire v0.3.9001') { throw 'unexpected executable version' }
+          $helpers = 'https://raw.githubusercontent.com/brofranks/headwire-draft/e969ef2586d6be5ae7d3165b9981711ec9e3e19f/rehearsal'
+          Invoke-WebRequest "$helpers/console.ps1" -OutFile console.ps1
+          Invoke-WebRequest "$helpers/interrupt.ps1" -OutFile interrupt.ps1
+          . ./console.ps1
+          $example = Get-Content "$dir/headwire.conf.example" -Raw
+          $conf = Join-Path $dir 'main.conf'
+          $peer = & $bin genkey
+          $example.Replace('<local private key>', (& $bin genkey)).
+            Replace('<peer public key>', ($peer | & $bin pubkey)).
+            Replace('<peer discovery key>', ($peer | & $bin discokey)) | Set-Content -Encoding ascii $conf
+          try {
+            & $bin check $conf
+            if ($LASTEXITCODE -ne 0) { throw 'packaged example failed validation' }
+            for ($iteration = 1; $iteration -le 2; $iteration++) {
+              $id = [ConsoleNode]::Start($bin, $conf, "$dir/out$iteration", "$dir/err$iteration")
+              $node = Get-Process -Id $id
+              $null = $node.Handle
+              try {
+                $deadline = (Get-Date).AddSeconds(45)
+                while ((& $bin ip 2>$null) -ne '100.64.0.1') {
+                  if ($node.HasExited -or (Get-Date) -gt $deadline) { throw 'node startup failed' }
+                  Start-Sleep -Milliseconds 200
+                }
+                if (-not (Get-NetAdapter -Name Headwire)) { throw 'adapter not found' }
+                if (-not (Get-NetRoute -InterfaceAlias Headwire -DestinationPrefix '100.64.0.2/32')) { throw 'split route not found' }
+                & $bin show | Out-Null
+                if ($LASTEXITCODE -ne 0) { throw 'status query failed' }
+                & pwsh -NoProfile -File ./interrupt.ps1 -NodeId $node.Id
+                if ($LASTEXITCODE -ne 0) { throw 'Ctrl+C helper failed' }
+                if (-not $node.WaitForExit(15000)) { throw 'Ctrl+C timed out' }
+                if ($node.ExitCode -ne 0) { throw "graceful exit code $($node.ExitCode)" }
+                if ([ConsoleNode]::PipeExists()) { throw 'pipe remained' }
+                if (Get-NetAdapter -Name Headwire -ErrorAction SilentlyContinue) { throw 'adapter remained' }
+                Write-Output "PASS arm64 split-route startup, status and graceful shutdown, cycle $iteration"
+              } finally {
+                if (-not $node.HasExited) { $node.Kill() }
+                Get-Content "$dir/err$iteration" -Tail 5
+              }
+            }
+          } finally {
+            Remove-Item $conf
+          }
