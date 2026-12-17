@@ -31,7 +31,9 @@ trap 'tail -25 "$RUNNER_TEMP/emulator.log"; adb emu kill >/dev/null 2>&1 || :' E
 timeout 180 adb wait-for-device
 timeout 180 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2; done'
 set -e
-adb install probe.apk
+set -E
+trap 'echo "failure at vpn fixture line $LINENO"' ERR
+adb install --no-incremental probe.apk
 adb shell appops set test.hwrc ACTIVATE_VPN allow
 umask 077
 host=$("$bin" genkey)
@@ -39,6 +41,7 @@ peer=$("$bin" genkey)
 psk=$("$bin" genpsk)
 client() {
   local kind=$1
+  echo "Running $kind test"
   {
     printf '[Interface]\nPrivateKey = %s\n' "$peer"
     echo 'Address = 10.77.0.2/32,fd77::2/128'
@@ -94,8 +97,9 @@ PublicKey = $(echo "$peer" | "$bin" pubkey)
 PresharedKey = $psk
 AllowedIPs = 10.77.0.2/32,fd77::2/128
 WG
+echo "Setting up kernel WireGuard peer"
 sudo ip link add wg0 type wireguard
-sudo wg setconf wg0 "$PWD/wg.conf"
+sudo wg setconf wg0 /dev/stdin <wg.conf
 sudo ip addr add 10.77.0.1/24 dev wg0
 sudo ip -6 addr add fd77::1/64 dev wg0 nodad
 sudo ip link set wg0 mtu 1280 up
@@ -115,6 +119,7 @@ start_dns() {
 start_dns
 client direct
 wait_for 'PASS tunnel DNS'
+adb shell ip link show tun0
 sudo wg show wg0 latest-handshakes |awk '$2>0{ok=1}END{exit !ok}'
 ping -c2 -W3 10.77.0.2
 ping -6 -c2 -W3 fd77::2
@@ -145,6 +150,7 @@ timeout 35 bash -c 'until ip addr show headwire0 2>/dev/null|grep -q 10.77.0.1;d
 start_dns
 client relay
 wait_for 'PASS tunnel DNS'
+adb shell ip link show tun0
 rc=0
 sudo "$bin" ping 10.77.0.2 >ping.log 2>&1 || rc=$?
 cat ping.log
