@@ -2,12 +2,16 @@ name: Isolated discovery and relay connections
 on:
   push:
     branches: [qualify-031fbea]
-    paths: [.github/workflows/isolated.yml, rehearsal/isolated.sh]
+    paths: [.github/workflows/isolated.yml, rehearsal/isolated.sh, rehearsal/alias.sh]
 permissions:
   contents: read
   actions: read
 jobs:
   isolated:
+    strategy:
+      fail-fast: false
+      matrix:
+        fixture: [alias, separate]
     runs-on: ubuntu-26.04
     timeout-minutes: 16
     steps:
@@ -20,4 +24,4 @@ jobs:
           path: release
           run-id: 50178616310
           github-token: ${{ github.token }}
-      - run: bash rehearsal/isolated.sh
+      - run: bash rehearsal/isolated.sh ${{ matrix.fixture }}

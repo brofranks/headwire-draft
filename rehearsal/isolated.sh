@@ -7,8 +7,8 @@ if (( EUID )); then
     echo 'd07cc5f7b20bead7af481025109e5cc4ead622922586157d451097b647270e63  old.tar.gz' | sha256sum -c -
     tar -xzf old.tar.gz
     sudo apt-get update -qq
-    sudo apt-get install -y socat
-    exec sudo bash "$0"
+    sudo apt-get install -y socat tcpdump
+    exec sudo bash "$0" "$@"
 fi
 umask 077
 dir=$(mktemp -d)
@@ -73,6 +73,7 @@ launch() {
         echo "AllowedIPs = 100.81.55.$other/32,fd55::$other/128"
         echo "PresharedKey = $psk"
         if [[ $mode == relay ]]; then echo 'HomeDERP = 1'
+        elif [[ $n == 1 && $mode == single ]]; then echo 'Endpoint = [2001:db8:43::2]:51822'
         elif [[ $n == 1 ]]; then echo "Endpoint = $mode.test:51822"; fi
     } > "$dir/$n.conf"
     "$bin" check "$dir/$n.conf"
@@ -100,6 +101,10 @@ payload() {
     test "$payload" = "$(echo "$payload" | within 1 timeout 15 socat - TCP4:100.81.55.2:17555)"
     wait "$server"
 }
+if [[ ${1:-} == alias ]]; then
+    . rehearsal/alias.sh
+    exit
+fi
 start "$old" v4
 status show endpoints |cut -f2 |grep -F '192.0.2.20:51822'
 if within 1 ping -c12 -W1 100.81.55.2; then exit 1; fi
