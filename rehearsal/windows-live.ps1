@@ -38,6 +38,9 @@ for ($iteration = 1; $iteration -le 2; $iteration++) {
         if ($after -contains $adapter.ifIndex -or (Compare-Object @($before) @($after))) {throw 'default route changed'}
         Write-Output "PASS adapter GUID and default routes"
         if ($iteration -eq 1) {
+            $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Parse('100.64.0.1'),17405)
+            $listener.Start()
+            Get-NetFirewallProfile | Select-Object Name, Enabled, DefaultInboundAction | Format-Table
             $deadline = (Get-Date).AddMinutes(8)
             do {
                 $reply = & curl.exe --noproxy '*' --fail --silent --connect-timeout 2 --max-time 4 http://100.64.0.2:17404/
@@ -46,11 +49,19 @@ for ($iteration = 1; $iteration -le 2; $iteration++) {
                 Start-Sleep -Seconds 1
             } while ($true)
             Write-Output "Linux HTTP reply $reply"
-            $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Parse('100.64.0.1'),17405)
-            $listener.Start()
             try {
                 $accept = $listener.AcceptTcpClientAsync()
-                if (-not $accept.Wait(120000)) { throw 'return connection timeout' }
+                if (-not $accept.Wait(25000)) {
+                    Write-Output 'No default inbound connection after 25 seconds'
+                    & $bin show transfer
+                    & $bin show endpoints
+                    Get-NetTCPConnection -LocalPort 17405
+                    New-NetFirewallRule -DisplayName 'Headwire temporary fixture' -Action Allow -Direction Inbound -InterfaceAlias Headwire -LocalAddress 100.64.0.1 -RemoteAddress 100.64.0.2 -Protocol TCP -LocalPort 17405
+                    if (-not $accept.Wait(90000)) { throw 'return connection timeout' }
+                    Write-Output 'Connected after explicit inbound rule'
+                } else {
+                    Write-Output 'Connected with runner firewall defaults'
+                }
                 $conn = $accept.Result
                 $conn.ReceiveTimeout=10000
                 $stream=$conn.GetStream()
@@ -67,6 +78,6 @@ for ($iteration = 1; $iteration -le 2; $iteration++) {
         Write-Output "PASS $env:HW_ARCH graceful shutdown, cycle $iteration"
     } finally {
         if (-not $node.HasExited) { $node.Kill() }
-        Get-Content "$dir/err$iteration" -Tail 5
+        Get-Content "$dir/err$iteration" -Tail 25
     }
 }

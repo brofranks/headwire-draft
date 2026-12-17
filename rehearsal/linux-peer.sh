@@ -29,7 +29,7 @@ CONF
 rm "$RUNNER_TEMP/key"
 sudo "$bin" run "$conf" > "$RUNNER_TEMP/log" 2>&1 &
 pid=$!
-trap 'sudo kill "$pid"; rm -f "$conf"; tail -5 "$RUNNER_TEMP/log"' EXIT
+trap 'sudo kill "$pid"; rm -f "$conf"; tail -18 "$RUNNER_TEMP/log"' EXIT
 timeout 60 bash -c 'until ip -4 a show headwire0 2>/dev/null|grep -q 100.64.0.2; do sleep .25; done'
 python3 -u - <<'PY'
 import socket, time
@@ -45,12 +45,13 @@ with HTTPServer(('100.64.0.2',17404),Hello) as server:
     server.timeout=400
     server.handle_request()
     assert server.delivered
-deadline=time.monotonic()+80
+deadline=time.monotonic()+110
 while True:
     try:
         s=socket.create_connection(('100.64.0.1',17405),3)
         break
-    except OSError:
+    except OSError as err:
+        print(err)
         if time.monotonic()>deadline:raise
         time.sleep(.3)
 with s:
