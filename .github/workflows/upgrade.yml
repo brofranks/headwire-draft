@@ -1,0 +1,54 @@
+name: Upgrade running and stopped v0.3.2 via APT
+permissions:
+  contents: read
+  actions: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  upgrade:
+    runs-on: ${{ matrix.runner }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: release
+        path: release
+        github-token: ${{ github.token }}
+        run-id: 50178616310
+    - name: Upgrade live service
+      run: 'set -euo pipefail
+
+        sudo apt-get update -qq
+
+        sudo apt-get install -y wireguard-tools dnsmasq-base
+
+        old=headwire_v0.3.2_linux_${{ matrix.arch }}.deb
+
+        base=https://github.com/brofranks/headwire/releases/download/v0.3.2
+
+        curl -fsSLO "$base/$old"
+
+        curl -fsSL "$base/SHA256SUMS" | grep "$old$" | sha256sum -c -
+
+        (cd release && sha256sum -c SHA256SUMS)
+
+        sudo bash rehearsal/upgrade.sh "$old" release/*linux_${{ matrix.arch }}.deb'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - arch: amd64
+          runner: ubuntu-26.04
+        - arch: arm64
+          runner: ubuntu-24.04-arm
+    timeout-minutes: 15
+'on':
+  push:
+    branches:
+    - qualify-031fbea
+    paths:
+    - rehearsal/upgrade.sh
+    - .github/workflows/upgrade.yml
