@@ -1,0 +1,209 @@
+name: Qualify 031fbea with disposable RPM signing
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  build:
+    timeout-minutes: 75
+    runs-on: ubuntu-26.04
+    env:
+      CGO_ENABLED: '0'
+    outputs:
+      version: ${{ steps.version.outputs.value }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        fetch-depth: 0
+        ref: 031fbea6f76dc6ae7b9500d46a6905d8a20e16c6
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version-file: go.mod
+        cache: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    - name: Select version
+      id: version
+      run: echo "value=v0.4.0-rc.2" >> "$GITHUB_OUTPUT"
+    - name: Package archives, DEBs, and RPMs
+      env:
+        RELEASE_VERSION: ${{ steps.version.outputs.value }}
+      run: scripts/release.sh "$RELEASE_VERSION"
+    - name: Verify archives and native binary
+      env:
+        RELEASE_VERSION: ${{ steps.version.outputs.value }}
+      run: |
+        cd "dist/$RELEASE_VERSION"
+        sha256sum -c SHA256SUMS
+        tar -xzf "headwire_${RELEASE_VERSION}_linux_amd64.tar.gz" -C "$RUNNER_TEMP"
+        binary="$RUNNER_TEMP/headwire_${RELEASE_VERSION}_linux_amd64/headwire"
+        test "$("$binary" version)" = "headwire $RELEASE_VERSION"
+        "$binary" --help
+        for arch in amd64 arm64; do
+          unzip -l "headwire_${RELEASE_VERSION}_windows_$arch.zip" | grep '/wintun\.dll$' > /dev/null
+        done
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: release
+        path: dist/${{ steps.version.outputs.value }}/
+        if-no-files-found: error
+        retention-days: 14
+  apple:
+    runs-on: macos-26
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: headwire-apple
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        path: headwire-apple
+        persist-credentials: false
+        fetch-depth: 0
+        ref: 5e4a9b2e4a66e791ef3f147429a80131ba42b4b7
+        repository: brofranks/headwire-apple
+    - name: Point the app at the candidate
+      run: |
+        echo 031fbea6f76dc6ae7b9500d46a6905d8a20e16c6 > Config/Headwire.ref
+        sed -i '' 's/^MARKETING_VERSION = 0.3.2$/MARKETING_VERSION = 0.4.0/' Config/Common.xcconfig
+        grep '^MARKETING_VERSION = 0.4.0$' Config/Common.xcconfig
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: brofranks/headwire-draft
+        ref: 031fbea6f76dc6ae7b9500d46a6905d8a20e16c6
+        path: headwire
+        persist-credentials: false
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version-file: headwire/go.mod
+        cache-dependency-path: |
+          headwire/go.sum
+          headwire-apple/tools/check/go.sum
+    - name: Create the profile directory the bridge tests load from
+      run: sudo install -d -o root -g wheel -m 755 /etc/headwire
+    - name: Apple development checks, macOS tests and bridge ABI checks
+      run: scripts/check.sh
+    - name: iOS device build (unsigned)
+      run: |
+        xcodebuild -project Headwire.xcodeproj -scheme HeadwireiOS \
+          -configuration Debug -destination generic/platform=iOS \
+          -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO build
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+  rpm-sign:
+    runs-on: ubuntu-26.04
+    needs: build
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: release
+        path: release
+    - name: Check checksums
+      working-directory: release
+      run: sha256sum -c SHA256SUMS
+    - name: Sign RPM packages and update checksums
+      working-directory: release
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y rpm gnupg
+        umask 077
+        GNUPGHOME=$(mktemp -d)
+        export GNUPGHOME
+        # The private key's removal must not depend on the agent stopping.
+        trap 'gpgconf --kill gpg-agent || :; rm -rf "$GNUPGHOME"' EXIT
+        gpg --batch --passphrase '' --quick-generate-key 'Headwire draft RC' rsa4096 sign 1d
+        HEADWIRE_RPM_FINGERPRINT=$(gpg --with-colons --list-secret-keys | awk -F: '$1=="fpr"{print $10;exit}')
+        fingerprint=$(gpg --batch --with-colons --list-secret-keys "$HEADWIRE_RPM_FINGERPRINT" |
+          awk -F: '$1 == "fpr" { print $10; exit }')
+        test "$fingerprint" = "$HEADWIRE_RPM_FINGERPRINT"
+        test "$(gpg --batch --with-colons --list-secret-keys "$fingerprint" |
+          awk -F: '$1 == "sec" { print $3 ":" $4; exit }')" = 4096:1
+        # The ! suffix selects the primary key, never a signing subkey.
+        rpmsign --addsign \
+          --define '_gpg_name '"$fingerprint!" \
+          --define '_gpg_digest_algo sha256' \
+          --define '__gpg /usr/bin/gpg' \
+          --define '_gpg_sign_cmd_extra_args --batch --pinentry-mode loopback' \
+          ./*.rpm
+        gpg --batch --armor --export "$fingerprint" > "$GNUPGHOME/public.asc"
+        rpm --dbpath "$GNUPGHOME/rpmdb" --import "$GNUPGHOME/public.asc"
+        # The database trusts only the imported key. RPM 6 prints
+        # "signature" where RPM 4 prints "Signature".
+        for package in ./*.rpm; do
+          rpm --dbpath "$GNUPGHOME/rpmdb" --checksig --verbose "$package" |
+            tee "$GNUPGHOME/verification"
+          grep -qi 'RSA/SHA256 signature.*: OK' "$GNUPGHOME/verification"
+        done
+        sha256sum ./*.tar.gz ./*.zip ./*.deb ./*.rpm > SHA256SUMS
+
+        cp "$GNUPGHOME/public.asc" draft-rpm.asc
+        sha256sum -c SHA256SUMS
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: signed-candidate
+        path: release/
+        retention-days: 3
+    timeout-minutes: 15
+  debian-live:
+    runs-on: ${{ matrix.runner }}
+    needs: build
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: release
+        path: release
+    - name: Upgrade live service
+      run: |-
+        set -euo pipefail
+        sudo apt-get update -qq
+        sudo apt-get install -y wireguard-tools dnsmasq-base
+        old=headwire_v0.3.2_linux_${{ matrix.arch }}.deb
+        base=https://github.com/brofranks/headwire/releases/download/v0.3.2
+        curl -fsSLO "$base/$old"
+        curl -fsSL "$base/SHA256SUMS" | grep "$old$" | sha256sum -c -
+        (cd release && sha256sum -c SHA256SUMS)
+        sudo bash rehearsal/package.sh "$old" release/*linux_${{ matrix.arch }}.deb
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - arch: amd64
+          runner: ubuntu-26.04
+        - arch: arm64
+          runner: ubuntu-24.04-arm
+    timeout-minutes: 15
+  windows-admission:
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - arch: amd64
+          runner: windows-2025
+        - arch: arm64
+          runner: windows-11-arm
+    env:
+      HW_ARCH: ${{ matrix.arch }}
+    timeout-minutes: 12
+    needs: build
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: release
+        path: release
+    - run: ./rehearsal/windows-restrictions.ps1
+      shell: pwsh
+'on':
+  push:
+    branches:
+    - qualify-031fbea
+    paths:
+    - .github/workflows/qualification.yml
+    - rehearsal/package.sh
+    - rehearsal/windows-restrictions.ps1
