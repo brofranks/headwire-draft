@@ -88,6 +88,9 @@ start() {
 }
 status() { nsenter -t "$p1" -n -m -- "$new" "$@"; }
 payload() {
+    local start=$SECONDS
+    timeout 30 bash -c 'until ip netns exec hw1 ping -q -c1 -W1 100.81.55.2 >/dev/null; do :; done'
+    echo "First IPv4 payload after $((SECONDS-start)) seconds"
     within 1 ping -c2 -W4 100.81.55.2
     within 2 ping -6 -c2 -W4 fd55::1
     within 2 timeout 25 socat TCP4-LISTEN:17555,bind=100.81.55.2,reuseaddr EXEC:/bin/cat &
@@ -99,7 +102,7 @@ payload() {
 }
 start "$old" v4
 status show endpoints |cut -f2 |grep -F '192.0.2.20:51822'
-if within 1 ping -c2 -W1 100.81.55.2; then exit 1; fi
+if within 1 ping -c12 -W1 100.81.55.2; then exit 1; fi
 echo 'PASS old initiator selected unreachable first record'
 stop
 for f in 4 6; do
