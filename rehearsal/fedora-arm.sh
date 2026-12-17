@@ -19,6 +19,8 @@ sudo cp release/*arm64.rpm release/draft-rpm.asc old.rpm "$root/fixture"
 sudo rm -f "$root/etc/resolv.conf" "$root/etc/machine-id"
 echo 'nameserver 127.0.0.2' |sudo tee "$root/etc/resolv.conf"
 sudo touch "$root/etc/machine-id"
+sudo sed -i 's/^hosts:.*/hosts: files dns/' "$root/etc/nsswitch.conf"
+sudo ln -sf /dev/null "$root/etc/systemd/system/systemd-resolved.service"
 sed -e 's/-d \/run\/netns/-e \/run\/netns/' -e 's/^    ip link del.*/    if ip link show "$iface" >\/dev\/null 2>\&1; then ip link del "$iface"; fi/' \
     -e "s/dnf install/dnf --disablerepo='*' install/g; s/dnf remove/dnf --disablerepo='*' remove/g" \
     -e 's/dnf --disablerepo=\x27\*\x27 -y install/dnf --setopt=localpkg_gpgcheck=1 --disablerepo=\x27*\x27 -y install/' \
@@ -26,11 +28,14 @@ sed -e 's/-d \/run\/netns/-e \/run\/netns/' -e 's/^    ip link del.*/    if ip l
 sudo tee "$root/fixture/run" >/dev/null <<'EOF'
 #!/bin/bash
 set -euo pipefail
+exec >/fixture/result 2>&1
 test "$(systemd-detect-virt --container)" = systemd-nspawn
 cat /etc/fedora-release
 uname -m
 rpm --import draft-rpm.asc
 rpm -Kv headwire*arm64.rpm
+sed -i '/^probe() {/a\    ip a; ip route show table 52; headwire ip; cat /etc/resolv.conf; systemctl is-active headwire' upgrade.sh
+trap 'journalctl -u headwire --no-pager -n30' ERR
 bash upgrade.sh old.rpm headwire*arm64.rpm
 touch /fixture/success
 EOF
@@ -52,4 +57,5 @@ sudo ln -s ../check.service "$root/etc/systemd/system/multi-user.target.wants/ch
 sudo modprobe wireguard
 sudo modprobe tun
 sudo timeout 400 systemd-nspawn --machine=hwfedora --directory="$root" --register=no --resolv-conf=off --boot --private-network --bind=/dev/net/tun --capability=CAP_NET_ADMIN,CAP_SYS_ADMIN --console=pipe
+sudo cat "$root/fixture/result"
 sudo test -f "$root/fixture/success"
