@@ -19,7 +19,8 @@ sudo cp release/*arm64.rpm release/draft-rpm.asc old.rpm "$root/fixture"
 sudo rm -f "$root/etc/resolv.conf" "$root/etc/machine-id"
 echo 'nameserver 127.0.0.2' |sudo tee "$root/etc/resolv.conf"
 sudo touch "$root/etc/machine-id"
-sudo sed -i 's/^hosts:.*/hosts: files dns/' "$root/etc/nsswitch.conf"
+sudo rm -f "$root/etc/nsswitch.conf"
+echo "hosts: files dns" |sudo tee "$root/etc/nsswitch.conf"
 sudo ln -sf /dev/null "$root/etc/systemd/system/systemd-resolved.service"
 sed -e 's/-d \/run\/netns/-e \/run\/netns/' -e 's/^    ip link del.*/    if ip link show "$iface" >\/dev\/null 2>\&1; then ip link del "$iface"; fi/' \
     -e "s/dnf install/dnf --disablerepo='*' install/g; s/dnf remove/dnf --disablerepo='*' remove/g" \
