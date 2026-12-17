@@ -108,15 +108,15 @@ end_test() {
   adb shell am start -W --activity-clear-top -n test.hwrc/.TestActivity --ez stop true
   wait_for 'PASS stopped'
   adb logcat -d -s rcprobe:I |grep -E 'protected sockets [1-9]'
-  timeout 20 bash -c 'while adb logcat -d -s rcprobe:I |grep "PASS active VPN tun0" 2>/dev/null | grep -q "tun0:";do sleep 1;done'
-  echo "PASS no tun0 after stop"
+  wait_for "PASS no tun0 after stop"
 }
 python3 -u - <<'PY' &
 import socketserver
 class Echo(socketserver.BaseRequestHandler):
     def handle(self):
         print('echo request',self.client_address[0])
-        self.request.sendall(self.request.recv(4096))
+        assert self.client_address[0] in ('::ffff:10.77.0.2','fd77::2')
+        self.request.sendall(self.request.recv(36,socketserver.socket.MSG_WAITALL))
 class Server(socketserver.ThreadingTCPServer):
     address_family=socketserver.socket.AF_INET6
 Server(('::',17444),Echo).serve_forever()

@@ -18,6 +18,11 @@ public class Tunnel extends VpnService {
     native void stopEngine();
     native String status();
     @Override public int onStartCommand(Intent intent, int flags, int id) {
+        if (intent.getBooleanExtra("stop",false)) {
+            disconnect();
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         new Thread(() -> {
             try {
                 Path path = getFilesDir().toPath().resolve("profile");
@@ -48,6 +53,13 @@ public class Tunnel extends VpnService {
                 }
                 startEngine(b.establish().detachFd(),name,state.toString());
                 Log.i("rcprobe","established "+name);
+                long waitEnd=System.nanoTime()+20000000000L;
+                while (true) {
+                    LinkProperties net=cm.getLinkProperties(cm.getActiveNetwork());
+                    if (net!=null && "tun0".equals(net.getInterfaceName())) break;
+                    if (System.nanoTime()>waitEnd) throw new AssertionError("default network is "+net);
+                    Thread.sleep(80);
+                }
                 for (String host: new String[]{"10.77.0.1","fd77::1"}) {
                     long end = System.nanoTime()+60000000000L;
                     while (true) {
@@ -73,7 +85,7 @@ public class Tunnel extends VpnService {
                 if (!hasTunnel(cm)) throw new AssertionError("missing VPN");
                 Log.i("rcprobe","PASS active VPN tun0");
                 Log.i("rcprobe","PASS tunnel DNS and status");
-            } catch (Throwable e) { Log.e("rcprobe","FAIL",e); }
+            } catch (Throwable e) { Log.e("rcprobe","FAIL "+e,e); }
         }).start();
         return START_NOT_STICKY;
     }
@@ -84,7 +96,7 @@ public class Tunnel extends VpnService {
         }
         return false;
     }
-    @Override public void onDestroy() {
+    private void disconnect() {
         stopEngine();
         Log.i("rcprobe","PASS stopped");
         ConnectivityManager cm=getSystemService(ConnectivityManager.class);
@@ -96,6 +108,5 @@ public class Tunnel extends VpnService {
             }
             Log.i("rcprobe","PASS no tun0 after stop");
         }).start();
-        super.onDestroy();
     }
 }

@@ -7,7 +7,7 @@ public class TestActivity extends Activity {
     @Override public void onCreate(android.os.Bundle b) {
         super.onCreate(b);
         if (getIntent().getBooleanExtra("stop", false)) {
-            stopService(new Intent(this, Tunnel.class));
+            startService(new Intent(this, Tunnel.class).putExtra("stop",true));
             return;
         }
         Intent approval = android.net.VpnService.prepare(this);
