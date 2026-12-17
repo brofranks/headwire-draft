@@ -37,7 +37,7 @@ public class Tunnel extends VpnService {
                     .put("up",true).put("index",NetworkInterface.getByName(name).getIndex())
                     .put("mtu",lp.getMtu()).put("addresses",addrs));
                 JSONObject settings = new JSONObject(prepareText(config));
-                Builder b = new Builder().setSession("RC fixture").setMtu(settings.getInt("mtu"));
+                Builder b = new Builder().addAllowedApplication(getPackageName()).setSession("RC fixture").setMtu(settings.getInt("mtu"));
                 for (String field: new String[]{"ipv4Addresses","ipv6Addresses","ipv4Routes","ipv6Routes","dnsServers","dnsSearch"}) {
                     JSONArray list = settings.optJSONArray(field);
                     if (list == null) continue;
@@ -60,7 +60,8 @@ public class Tunnel extends VpnService {
                     if (System.nanoTime()>waitEnd) throw new AssertionError("default network is "+net);
                     Thread.sleep(80);
                 }
-                for (String host: new String[]{"10.77.0.1","fd77::1"}) {
+                String[] hosts=config.contains("0.0.0.0/0") ? new String[]{"10.77.0.1","fd77::1","198.18.154.1"} : new String[]{"10.77.0.1","fd77::1"};
+                for (String host: hosts) {
                     long end = System.nanoTime()+60000000000L;
                     while (true) {
                         try (Socket s = new Socket()) {

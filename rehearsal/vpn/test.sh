@@ -27,6 +27,7 @@ sudo rm /etc/wireguard/wg0.conf
 rm wg.conf
 sudo ip addr add 10.77.0.1/24 dev wg0
 sudo ip -6 addr add fd77::1/64 dev wg0 nodad
+sudo ip addr add 198.18.154.1/32 dev wg0
 sudo ip link set wg0 mtu 1280 up
 app="$PWD/rehearsal/vpn"
 sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
@@ -72,7 +73,11 @@ client() {
     echo '[Peer]'
     echo "PublicKey = $(echo "$host"|"$bin" pubkey)"
     echo "PresharedKey = $psk"
-    echo 'AllowedIPs = 10.77.0.1/32,fd77::1/128'
+    if [[ $kind == full ]]; then
+        echo 'AllowedIPs = 0.0.0.0/0,::/0'
+    else
+        echo 'AllowedIPs = 10.77.0.1/32,fd77::1/128'
+    fi
     if [[ $kind == relay ]]; then
         echo "Endpoint = 10.0.2.2:51822"
         echo "DiscoKey = $(echo "$host"|"$bin" discokey)"
@@ -110,6 +115,8 @@ end_test() {
   adb logcat -d -s rcprobe:I |grep -E 'protected sockets [1-9]'
   wait_for "PASS no tun0 after stop"
 }
+sudo iptables -I INPUT -p tcp --dport 17444 ! -s 10.77.0.2 -j REJECT --reject-with tcp-reset
+sudo ip6tables -I INPUT -p tcp --dport 17444 ! -s fd77::2 -j REJECT --reject-with tcp-reset
 python3 -u - <<'PY' &
 import socketserver
 class Echo(socketserver.BaseRequestHandler):
@@ -122,17 +129,26 @@ class Server(socketserver.ThreadingTCPServer):
 Server(('::',17444),Echo).serve_forever()
 PY
 start_dns() {
-    sudo dnsmasq --no-resolv --no-hosts --bind-interfaces --listen-address=10.77.0.1 --address=/hwrc.test/10.77.0.99 --pid-file=/run/hwrcdns.pid
+    sudo dnsmasq --keep-in-foreground --log-queries --log-facility=- --no-resolv --no-hosts --bind-interfaces --listen-address=10.77.0.1 --address=/hwrc.test/10.77.0.99 --pid-file=/run/hwrcdns.pid >"dns-$1.log" 2>&1 &
+    dns_pid=$!
+    timeout 10 bash -c 'until grep -q "started, version" "$1";do sleep .1;done' _ "dns-$1.log"
 }
-start_dns
-client direct
-wait_for 'PASS tunnel DNS'
-adb logcat -d -s rcprobe:I |grep "PASS active VPN tun0"
-sudo wg show wg0 latest-handshakes |awk '$2>0{ok=1}END{exit !ok}'
-ping -c2 -W3 10.77.0.2
-ping -6 -c2 -W3 fd77::2
-end_test
-sudo kill "$(sudo cat /run/hwrcdns.pid)"
+exercise() {
+    start_dns "$1"
+    client "$1"
+    wait_for 'PASS tunnel DNS'
+    adb logcat -d -s rcprobe:I |grep "PASS active VPN tun0"
+    grep -E 'query\[A\] probe-.*hwrc.test from 10.77.0.2' "dns-$1.log"
+    sudo kill "$(sudo cat /run/hwrcdns.pid)"
+    wait "$dns_pid"
+}
+for mode in direct full; do
+    exercise "$mode"
+    sudo wg show wg0 latest-handshakes |awk '$2>0{ok=1}END{exit !ok}'
+    ping -c2 -W3 10.77.0.2
+    ping -6 -c2 -W3 fd77::2
+    end_test
+done
 sudo ip link del wg0
 cat > host.conf <<CONF
 [Interface]
@@ -155,10 +171,7 @@ sudo ip6tables -I INPUT -p udp --dport 51822 -j DROP
 sudo "$bin" run "$PWD/host.conf" >host.log 2>&1 &
 pid=$!
 timeout 35 bash -c 'until ip addr show headwire0 2>/dev/null|grep -q 10.77.0.1;do sleep .2;done'
-start_dns
-client relay
-wait_for 'PASS tunnel DNS'
-adb logcat -d -s rcprobe:I |grep "PASS active VPN tun0"
+exercise relay
 rc=0
 sudo "$bin" ping 10.77.0.2 >ping.log 2>&1 || rc=$?
 cat ping.log
