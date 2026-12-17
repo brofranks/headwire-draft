@@ -38,9 +38,16 @@ for ($iteration = 1; $iteration -le 2; $iteration++) {
         if ($after -contains $adapter.ifIndex -or (Compare-Object @($before) @($after))) {throw 'default route changed'}
         Write-Output "PASS adapter GUID and default routes"
         if ($iteration -eq 1) {
-            $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Parse('100.64.0.1'),17405)
-            $listener.Start()
-            Get-NetFirewallProfile | Select-Object Name, Enabled, DefaultInboundAction | Format-Table
+            Get-NetConnectionProfile | Select-Object InterfaceAlias, NetworkCategory | Format-Table
+            Get-NetFirewallRule -Enabled True -Action Block -Direction Inbound | Select-Object DisplayName | Format-Table
+            Set-NetFirewallProfile -Profile Domain,Private,Public -LogBlocked True
+            $python=(Get-Command python.exe).Source
+            $echo = Start-Process $python -ArgumentList 'rehearsal/echo.py' -NoNewWindow -PassThru
+            $until=(Get-Date).AddSeconds(15)
+            while (!(Get-NetTCPConnection -State Listen -LocalPort 17405 -ErrorAction SilentlyContinue)) {
+                if ($echo.HasExited -or (Get-Date) -gt $until) { throw 'listener failed to start' }
+                Start-Sleep -Milliseconds 200
+            }
             $deadline = (Get-Date).AddMinutes(8)
             do {
                 $reply = & curl.exe --noproxy '*' --fail --silent --connect-timeout 2 --max-time 4 http://100.64.0.2:17404/
@@ -49,29 +56,24 @@ for ($iteration = 1; $iteration -le 2; $iteration++) {
                 Start-Sleep -Seconds 1
             } while ($true)
             Write-Output "Linux HTTP reply $reply"
-            try {
-                $accept = $listener.AcceptTcpClientAsync()
-                if (-not $accept.Wait(25000)) {
-                    Write-Output 'No default inbound connection after 25 seconds'
+            if (-not $echo.WaitForExit(15000)) {
+                Write-Output 'No inbound traffic with initial rules'
+                & $bin show transfer
+                & $bin show endpoints
+                Get-NetAdapterStatistics -Name Headwire | Format-List
+                Get-NetTCPConnection -LocalPort 17405
+                Get-Content "$env:SystemRoot\system32\LogFiles\Firewall\pfirewall.log" -ErrorAction SilentlyContinue | Select-String '100.64.0.2 100.64.0.1' | Select-Object -Last 5
+                New-NetFirewallRule -DisplayName 'Headwire echo' -Direction Inbound -Action Allow -Program $python -Protocol TCP -LocalPort 17405 -LocalAddress 100.64.0.1 -RemoteAddress 100.64.0.2 | Out-Null
+                if (-not $echo.WaitForExit(30000)) {
                     & $bin show transfer
-                    & $bin show endpoints
-                    Get-NetTCPConnection -LocalPort 17405
-                    New-NetFirewallRule -DisplayName 'Headwire temporary fixture' -Action Allow -Direction Inbound -InterfaceAlias Headwire -LocalAddress 100.64.0.1 -RemoteAddress 100.64.0.2 -Protocol TCP -LocalPort 17405
-                    if (-not $accept.Wait(90000)) { throw 'return connection timeout' }
-                    Write-Output 'Connected after explicit inbound rule'
-                } else {
-                    Write-Output 'Connected with runner firewall defaults'
+                    Get-Content "$env:SystemRoot\system32\LogFiles\Firewall\pfirewall.log" -ErrorAction SilentlyContinue | Select-String '100.64.0.2 100.64.0.1' | Select-Object -Last 5
+                    throw 'return connection timeout'
                 }
-                $conn = $accept.Result
-                $conn.ReceiveTimeout=10000
-                $stream=$conn.GetStream()
-                $reader=[IO.StreamReader]::new($stream)
-                if ($reader.ReadLine() -ne 'from-linux') { throw 'incorrect incoming payload' }
-                $response=[Text.Encoding]::ASCII.GetBytes("from-windows`n")
-                $stream.Write($response,0,$response.Length)
-                $conn.Close()
-                Write-Output 'inbound TCP echo passed'
-            } finally { $listener.Stop() }
+                Write-Output 'Connected after explicit inbound rule'
+            } else {
+                Write-Output 'Connected with runner firewall defaults'
+            }
+            if ($echo.ExitCode -ne 0) { throw 'echo failed' }
             & $bin show endpoints
         }
         Stop-Node $node
