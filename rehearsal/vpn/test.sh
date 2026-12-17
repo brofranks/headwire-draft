@@ -1,10 +1,33 @@
 #!/bin/bash
-set -euo pipefail
+set -eEuo pipefail
+trap 'echo "failure at vpn fixture line $LINENO"' ERR
 sudo apt-get update -qq
 sudo apt-get install -y dnsmasq-base wireguard-tools
 (cd release; sha256sum -c SHA256SUMS)
 tar -xzf release/*linux_amd64.tar.gz
 bin="$PWD/headwire_v0.4.0-rc.2_linux_amd64/headwire"
+umask 077
+host=$("$bin" genkey)
+peer=$("$bin" genkey)
+psk=$("$bin" genpsk)
+cat > wg.conf <<WG
+[Interface]
+PrivateKey = $host
+ListenPort = 51820
+[Peer]
+PublicKey = $(echo "$peer" | "$bin" pubkey)
+PresharedKey = $psk
+AllowedIPs = 10.77.0.2/32,fd77::2/128
+WG
+echo "Setting up kernel WireGuard peer"
+sudo ip link add wg0 type wireguard
+sudo install -m 0600 -o root -g root wg.conf /etc/wireguard/wg0.conf
+sudo wg setconf wg0 /etc/wireguard/wg0.conf
+sudo rm /etc/wireguard/wg0.conf
+rm wg.conf
+sudo ip addr add 10.77.0.1/24 dev wg0
+sudo ip -6 addr add fd77::1/64 dev wg0 nodad
+sudo ip link set wg0 mtu 1280 up
 app="$PWD/rehearsal/vpn"
 sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
 export PATH="$ANDROID_HOME/platform-tools:$PATH"
@@ -31,14 +54,8 @@ trap 'tail -25 "$RUNNER_TEMP/emulator.log"; adb emu kill >/dev/null 2>&1 || :' E
 timeout 180 adb wait-for-device
 timeout 180 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2; done'
 set -e
-set -E
-trap 'echo "failure at vpn fixture line $LINENO"' ERR
 adb install --no-incremental probe.apk
 adb shell appops set test.hwrc ACTIVATE_VPN allow
-umask 077
-host=$("$bin" genkey)
-peer=$("$bin" genkey)
-psk=$("$bin" genpsk)
 client() {
   local kind=$1
   echo "Running $kind test"
@@ -88,21 +105,6 @@ end_test() {
   timeout 20 bash -c 'while adb shell ip link show tun0 2>/dev/null | grep -q "tun0:";do sleep 1;done'
   echo "PASS no tun0 after stop"
 }
-cat > wg.conf <<WG
-[Interface]
-PrivateKey = $host
-ListenPort = 51820
-[Peer]
-PublicKey = $(echo "$peer" | "$bin" pubkey)
-PresharedKey = $psk
-AllowedIPs = 10.77.0.2/32,fd77::2/128
-WG
-echo "Setting up kernel WireGuard peer"
-sudo ip link add wg0 type wireguard
-sudo wg setconf wg0 /dev/stdin <wg.conf
-sudo ip addr add 10.77.0.1/24 dev wg0
-sudo ip -6 addr add fd77::1/64 dev wg0 nodad
-sudo ip link set wg0 mtu 1280 up
 python3 -u - <<'PY' &
 import socketserver
 class Echo(socketserver.BaseRequestHandler):
