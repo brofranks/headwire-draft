@@ -33,11 +33,15 @@ exec >/fixture/result 2>&1
 test "$(systemd-detect-virt --container)" = systemd-nspawn
 cat /etc/fedora-release
 uname -m
+trap 'ls -la /etc/resolv.conf /run/systemd/resolve || true; journalctl -b --no-pager -n110' ERR
+systemctl status systemd-resolved --no-pager
+resolvectl status
+timeout 15 bash -c "until test -s /etc/resolv.conf; do sleep .2; done"
 cat /etc/resolv.conf
 rpm --import draft-rpm.asc
 rpm -Kv headwire*arm64.rpm
 sed -i '/^probe() {/a\    timeout 20 bash -c "until headwire ip -4 2>/dev/null|grep -q 100.89.40.1;do sleep .2;done"; ip route show table all dev headwire0; resolvectl dns' upgrade.sh
-trap 'journalctl -u headwire --no-pager -n30' ERR
+trap 'journalctl -u systemd-resolved -u headwire --no-pager -n60' ERR
 bash upgrade.sh old.rpm headwire*arm64.rpm
 touch /fixture/success
 EOF
