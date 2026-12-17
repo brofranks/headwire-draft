@@ -1,0 +1,29 @@
+name: Android VpnService data path
+on:
+  push:
+    branches: [qualify-031fbea]
+    paths: [.github/workflows/vpn.yml, 'rehearsal/vpn/**']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  vpn:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: android
+          path: android
+          run-id: 50178344499
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: release
+          path: release
+          run-id: 50178616310
+          github-token: ${{ github.token }}
+      - run: bash rehearsal/vpn/test.sh
