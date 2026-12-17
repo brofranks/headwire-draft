@@ -41,10 +41,10 @@ for n in 1 2; do
     "$new" genkey > "$dir/k$n"
 done
 echo 'PASS relay name unavailable in both namespaces'
-within 2 ip addr add 192.0.2.20/24 dev eth0
-within 2 ip -6 addr add 2001:db8:43::20/64 dev eth0 nodad
-within 2 iptables -I INPUT -p udp -d 192.0.2.20 --dport 51822 -j DROP
-within 2 ip6tables -I INPUT -p udp -d 2001:db8:43::20 --dport 51822 -j DROP
+ip addr add 192.0.2.20/24 dev hbr
+ip -6 addr add 2001:db8:43::20/64 dev hbr nodad
+iptables -I INPUT -p udp -d 192.0.2.20 --dport 51822 -j DROP
+ip6tables -I INPUT -p udp -d 2001:db8:43::20 --dport 51822 -j DROP
 psk=$("$new" genpsk)
 stop() {
     kill "$p1" "$p2"
@@ -111,10 +111,10 @@ for f in 4 6; do
     status ping 100.81.55.2 |tee "$dir/ping"
     if [[ $f == 4 ]]; then
         grep -F '192.0.2.2:51822' "$dir/ping"
-        within 2 iptables -nvxL INPUT |awk '/DROP.*192.0.2.20/ && $1>0 {print; hit=1} END {exit !hit}'
+        iptables -nvxL INPUT |awk '/DROP.*192.0.2.20/ && $1>0 {print; hit=1} END {exit !hit}'
     else
         grep -F '[2001:db8:43::2]:51822' "$dir/ping"
-        within 2 ip6tables -nvxL INPUT |awk '/DROP.*2001:db8:43::20/ && $1>0 {print; hit=1} END {exit !hit}'
+        ip6tables -nvxL INPUT |awk '/DROP.*2001:db8:43::20/ && $1>0 {print; hit=1} END {exit !hit}'
     fi
     payload
     echo "PASS second IPv$f record to passive peer"
