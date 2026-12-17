@@ -55,7 +55,9 @@ timeout 180 adb wait-for-device
 timeout 180 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2; done'
 set -e
 adb install --no-incremental probe.apk
+adb shell wm dismiss-keyguard
 adb shell appops set test.hwrc ACTIVATE_VPN allow
+adb shell appops get test.hwrc ACTIVATE_VPN
 client() {
   local kind=$1
   echo "Running $kind test"
@@ -89,16 +91,21 @@ logs() {
   adb logcat -d -s rcprobe:I AndroidRuntime:E headwire:I |tail -55
 }
 wait_for() {
-  local end=$((SECONDS+100)) messages
+  local end=$((SECONDS+100)) messages consent=pending
   while ((SECONDS < end)); do
     messages=$(adb logcat -d -s rcprobe:I AndroidRuntime:E)
     if grep -qE 'FAIL|FATAL EXCEPTION' <<< "$messages"; then logs; return 1; fi
+    if [[ $consent == pending ]] && grep -q "request VPN consent" <<< "$messages"; then
+        python3 "$app/consent.py"
+        consent=done
+    fi
     if grep -q "$1" <<<"$messages"; then echo "$messages"|tail -10; return; fi
     sleep 2
   done
   logs; return 1
 }
 end_test() {
+  adb logcat -c
   adb shell am start -W --activity-clear-top -n test.hwrc/.TestActivity --ez stop true
   wait_for 'PASS stopped'
   adb logcat -d -s rcprobe:I |grep -E 'protected sockets [1-9]'
