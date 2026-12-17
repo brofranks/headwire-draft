@@ -1,11 +1,11 @@
-name: Windows reboot of the tunnel with dual-stack payloads
+name: Windows split routes across five tunnel starts
 'on':
   push:
     branches:
     - qualify-031fbea
     paths:
     - .github/workflows/dual.yml
-    - rehearsal/dual.*
+    - rehearsal/dual*
 permissions:
   contents: read
   actions: read

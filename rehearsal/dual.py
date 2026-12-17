@@ -1,6 +1,7 @@
 import os
 import socket
 import sys
+import subprocess
 import threading
 import time
 
@@ -41,10 +42,11 @@ for i,(host,peer) in enumerate(zip(endpoints(local),endpoints(remote))):
         threading.Thread(target=server,args=(s,peer,stype==socket.SOCK_STREAM),daemon=True).start()
 
 def payload(cycle):
+    failures=0
     for i,peer in enumerate(endpoints(remote)):
         for stype,size in [(socket.SOCK_STREAM,16384),(socket.SOCK_DGRAM,1152)]:
             token=os.urandom(size)
-            deadline=time.monotonic()+25
+            deadline=time.monotonic()+12
             attempts=0
             while True:
                 attempts+=1
@@ -59,22 +61,28 @@ def payload(cycle):
                         break
                 except OSError as exc:
                     print('attempt',attempts,peer,exc)
-                    if time.monotonic()>deadline:raise
+                    if time.monotonic()>deadline:
+                        print("TRAFFIC FAILURE",cycle,peer,stype.name)
+                        failures+=1
+                        break
                     time.sleep(.4)
+
+    print("cycle failures",cycle,failures)
+    return failures
 
 if local==2:
     with socket.socket() as control:
         control.bind((endpoints(local)[0],17446))
         control.listen()
         control.settimeout(300)
-        for cycle in range(1,4):
+        for cycle in range(1,6):
             c,remoteaddr=control.accept()
             with c:
                 c.settimeout(140)
                 assert remoteaddr[0]==endpoints(remote)[0]
                 assert exact(c,1)==bytes([cycle])
-                payload(cycle)
-                c.sendall(b'ready')
+                count=payload(cycle)
+                c.sendall(bytes([count])+b'ready')
                 assert exact(c,2)==b'ok'
                 c.sendall(b'done')
 else:
@@ -91,7 +99,10 @@ else:
     with c:
         c.settimeout(140)
         c.sendall(bytes([cycle]))
+        errors=exact(c,1)[0]
         assert exact(c,5)==b'ready'
-        payload(cycle)
+        errors+=payload(cycle)
+        if errors:
+            open(f'issue{cycle}','w').close()
         c.sendall(b'ok')
         assert exact(c,4)==b'done'

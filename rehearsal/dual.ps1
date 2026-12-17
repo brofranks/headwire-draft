@@ -29,7 +29,11 @@ function Stop-Node($node) {
     if ([ConsoleNode]::PipeExists()) { throw 'pipe remained' }
     if (Get-NetAdapter -Name Headwire -ErrorAction SilentlyContinue) { throw 'adapter remained' }
 }
-for ($iteration = 1; $iteration -le 3; $iteration++) {
+Set-NetFirewallProfile -Profile Domain,Private,Public -LogBlocked True -LogAllowed True
+Get-NetFirewallProfile | Select-Object Name,Enabled,DefaultInboundAction,LogBlocked | Format-Table
+$env:RC_BINARY = $bin
+$results = 0
+for ($iteration = 1; $iteration -le 5; $iteration++) {
     $pidNode = [ConsoleNode]::Start($bin, $conf, "$dir/out$iteration", "$dir/err$iteration")
     $node = Get-Process -Id $pidNode
     $null = $node.Handle
@@ -48,11 +52,20 @@ for ($iteration = 1; $iteration -le 3; $iteration++) {
         Get-NetRoute -InterfaceAlias Headwire -DestinationPrefix 'fd7a:115c:a1e0:44::2/128' -ErrorAction Stop
         & python.exe -u rehearsal/dual.py 1 $iteration
         if ($LASTEXITCODE -ne 0) { throw 'payload failure' }
+        if (Test-Path "issue$iteration") {
+            $results++
+            & "$PSScriptRoot/dual-diagnostics.ps1" -Bin $bin -Cycle $iteration
+        }
         & $bin show endpoints
         Stop-Node $node
         Write-Output "PASS $env:HW_ARCH graceful shutdown, cycle $iteration"
+        $rules = @(Get-NetFirewallRule -PolicyStore ActiveStore -DisplayName Tailscale-In,Tailscale-Process -ErrorAction SilentlyContinue)
+        Write-Output "Residual inbound firewall rules: $($rules.DisplayName -join ', ')"
+        $rules | Get-NetFirewallApplicationFilter | Select-Object Program | Format-Table
     } finally {
         if (-not $node.HasExited) { $node.Kill() }
         Get-Content "$dir/err$iteration" -Tail 25
     }
 }
+
+if ($results) { throw "Traffic failures in $results cycles" }
