@@ -56,8 +56,6 @@ timeout 180 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do 
 set -e
 adb install --no-incremental probe.apk
 adb shell wm dismiss-keyguard
-adb shell appops set test.hwrc ACTIVATE_VPN allow
-adb shell appops get test.hwrc ACTIVATE_VPN
 client() {
   local kind=$1
   echo "Running $kind test"
@@ -76,6 +74,7 @@ client() {
     echo "PresharedKey = $psk"
     echo 'AllowedIPs = 10.77.0.1/32,fd77::1/128'
     if [[ $kind == relay ]]; then
+        echo "Endpoint = 10.0.2.2:51822"
         echo "DiscoKey = $(echo "$host"|"$bin" discokey)"
         echo 'HomeDERP = 1'
     else
@@ -109,7 +108,7 @@ end_test() {
   adb shell am start -W --activity-clear-top -n test.hwrc/.TestActivity --ez stop true
   wait_for 'PASS stopped'
   adb logcat -d -s rcprobe:I |grep -E 'protected sockets [1-9]'
-  timeout 20 bash -c 'while adb shell ip link show tun0 2>/dev/null | grep -q "tun0:";do sleep 1;done'
+  timeout 20 bash -c 'while adb logcat -d -s rcprobe:I |grep "PASS active VPN tun0" 2>/dev/null | grep -q "tun0:";do sleep 1;done'
   echo "PASS no tun0 after stop"
 }
 python3 -u - <<'PY' &
@@ -128,7 +127,7 @@ start_dns() {
 start_dns
 client direct
 wait_for 'PASS tunnel DNS'
-adb shell ip link show tun0
+adb logcat -d -s rcprobe:I |grep "PASS active VPN tun0"
 sudo wg show wg0 latest-handshakes |awk '$2>0{ok=1}END{exit !ok}'
 ping -c2 -W3 10.77.0.2
 ping -6 -c2 -W3 fd77::2
@@ -159,7 +158,7 @@ timeout 35 bash -c 'until ip addr show headwire0 2>/dev/null|grep -q 10.77.0.1;d
 start_dns
 client relay
 wait_for 'PASS tunnel DNS'
-adb shell ip link show tun0
+adb logcat -d -s rcprobe:I |grep "PASS active VPN tun0"
 rc=0
 sudo "$bin" ping 10.77.0.2 >ping.log 2>&1 || rc=$?
 cat ping.log

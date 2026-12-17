@@ -70,14 +70,32 @@ public class Tunnel extends VpnService {
                 String q="probe-"+System.nanoTime()+".hwrc.test";
                 if (!InetAddress.getByName(q).getHostAddress().equals("10.77.0.99")) throw new AssertionError("DNS answer");
                 if (!status().contains("10.77.0.2")) throw new AssertionError("status");
+                if (!hasTunnel(cm)) throw new AssertionError("missing VPN");
+                Log.i("rcprobe","PASS active VPN tun0");
                 Log.i("rcprobe","PASS tunnel DNS and status");
             } catch (Throwable e) { Log.e("rcprobe","FAIL",e); }
         }).start();
         return START_NOT_STICKY;
     }
+    private static boolean hasTunnel(ConnectivityManager cm) {
+        for (Network n : cm.getAllNetworks()) {
+            LinkProperties lp=cm.getLinkProperties(n);
+            if (lp!=null && "tun0".equals(lp.getInterfaceName())) return true;
+        }
+        return false;
+    }
     @Override public void onDestroy() {
         stopEngine();
         Log.i("rcprobe","PASS stopped");
+        ConnectivityManager cm=getSystemService(ConnectivityManager.class);
+        new Thread(() -> {
+            long end=System.nanoTime()+15000000000L;
+            while (hasTunnel(cm)) {
+                if (System.nanoTime()>end) { Log.e("rcprobe","FAIL stale tun0"); return; }
+                android.os.SystemClock.sleep(100);
+            }
+            Log.i("rcprobe","PASS no tun0 after stop");
+        }).start();
         super.onDestroy();
     }
 }
