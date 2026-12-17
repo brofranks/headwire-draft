@@ -14,6 +14,8 @@ RUN dnf -y install systemd iproute iputils wireguard-tools dnsmasq procps-ng nft
 DOCKER
 root=$(mktemp -d)
 docker export "$(docker create hw-test /sbin/init)" | sudo tar -xpf - -C "$root"
+sudo chown 0:0 "$root"
+sudo chmod 0755 "$root"
 sudo mkdir -p "$root"/{fixture,etc/systemd/system/multi-user.target.wants}
 sudo cp release/*arm64.rpm release/draft-rpm.asc old.rpm "$root/fixture"
 sudo rm -f "$root/etc/resolv.conf" "$root/etc/machine-id"
