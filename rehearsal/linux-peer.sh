@@ -42,7 +42,7 @@ class Hello(BaseHTTPRequestHandler):
         self.wfile.write(b'hw040-linux')
         self.server.delivered=True
 with HTTPServer(('100.64.0.2',17404),Hello) as server:
-    server.timeout=400
+    server.timeout=150
     server.handle_request()
     assert server.delivered
 deadline=time.monotonic()+110

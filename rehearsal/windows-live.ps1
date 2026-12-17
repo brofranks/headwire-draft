@@ -39,7 +39,6 @@ for ($iteration = 1; $iteration -le 2; $iteration++) {
         Write-Output "PASS adapter GUID and default routes"
         if ($iteration -eq 1) {
             Get-NetConnectionProfile | Select-Object InterfaceAlias, NetworkCategory | Format-Table
-            Get-NetFirewallRule -Enabled True -Action Block -Direction Inbound | Select-Object DisplayName | Format-Table
             Set-NetFirewallProfile -Profile Domain,Private,Public -LogBlocked True
             $python=(Get-Command python.exe).Source
             $echo = Start-Process $python -ArgumentList 'rehearsal/echo.py' -NoNewWindow -PassThru
