@@ -12,7 +12,7 @@ export PATH="$ANDROID_HOME/platform-tools:$PATH"
 tools="$ANDROID_HOME/build-tools/35.0.0"
 api="$ANDROID_HOME/platforms/android-35/android.jar"
 mkdir -p classes lib/x86_64
-javac -source 8 -target 8 -bootclasspath "$api" -d classes "$app"/*.java
+javac --release 8 -classpath "$api" -d classes "$app"/*.java
 "$tools/d8" --min-api 26 --lib "$api" --output . classes/test/hwrc/*.class
 cp android/x86_64/libheadwire.so lib/x86_64/
 "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android26-clang" -shared -fPIC -Iandroid "$app/fixture.c" -Landroid/x86_64 -lheadwire -llog -o lib/x86_64/libfixture.so
